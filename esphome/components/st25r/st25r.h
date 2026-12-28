@@ -54,6 +54,10 @@ enum ST25RRegister : uint8_t {
   ST25R_REG_UNDERSHOOT_CONF2 = 0x73,
 };
 
+// IO_CONF2 bits that depend on the bus
+static constexpr uint8_t IO_CONF2_MISO_PULL_DOWNS = 0x18;  // SPI only
+static constexpr uint8_t IO_CONF2_IO_DRV_LVL = 0x04;       // Recommended for I2C
+
 enum ST25RCommand : uint8_t {
   ST25R_CMD_SET_DEFAULT = 0xC1,
   ST25R_CMD_CLEAR_FIFO = 0xC3,
@@ -74,6 +78,9 @@ class ST25R : public PollingComponent, public nfc::Nfcc, protected IsoDep {
     STATE_WUPA,
     STATE_ANTICOL,
   };
+
+  /// @param io_conf2 IO_CONF2 bits the transport needs
+  explicit ST25R(uint8_t io_conf2) : io_conf2_(io_conf2) {}
 
   void setup() override;
   void dump_config() override;
@@ -109,6 +116,14 @@ class ST25R : public PollingComponent, public nfc::Nfcc, protected IsoDep {
   virtual void write_fifo(const uint8_t *data, size_t len) = 0;
   virtual void read_fifo(uint8_t *data, size_t len) = 0;
 
+  /// A transport that can detect failed transfers reports each result here; returns `ok`.
+  /// One failure ends the current scan without a tag, or fails setup().
+  bool check_transfer_(bool ok) {
+    if (!ok)
+      this->transfers_ok_ = false;
+    return this->status_comm_check(ok);
+  }
+
   bool reset_chip_();
   void pulse_reset_();
   void clear_irqs_();
@@ -139,12 +154,14 @@ class ST25R : public PollingComponent, public nfc::Nfcc, protected IsoDep {
   nfc::NfcTagUid scan_uid_;
   uint32_t last_state_change_{0};
   State state_{STATE_IDLE};
+  uint8_t io_conf2_;
   uint8_t rf_power_{15};
   uint8_t miss_count_{0};
   uint8_t irq_status_{0};
   uint8_t cascade_level_{0};
   bool tag_found_this_scan_{false};
   bool iso_dep_active_{false};
+  bool transfers_ok_{true};
   volatile bool irq_fired_{false};
 
   LazyCallbackManager<void(const std::string &, const nfc::NfcTag &)> on_iso_dep_tag_callback_;
